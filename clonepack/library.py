@@ -22,7 +22,8 @@ def _label(folder):
     ini_path = next((os.path.join(folder, f) for f in os.listdir(folder)
                      if f.lower() == "song.ini"), None)
     info = ini_reader.parse(ini_path) if ini_path else {}
-    artist, title = info.get("artist", "").strip(), (info.get("name") or "").strip()
+    from .ch2fp import strip_tags
+    artist, title = strip_tags(info.get("artist", "")).strip(), strip_tags(info.get("name") or "").strip()
     return _safe(f"{artist} - {title}" if artist and title else os.path.basename(folder))
 
 

@@ -171,10 +171,19 @@ def _drum_anchor(hits_notes):
 
 
 # --------------------------------------------------------------------- lyrics
+_TAGS = re.compile(r"</?(?:color|size|b|i|u|sup|sub|align|alpha|mark)(?:[=\s][^>]*)?>", re.I)
+
+
+def strip_tags(text):
+    """Remove Clone Hero's display-only text tags such as <color=#FF0000>...</color>."""
+    return _TAGS.sub("", text) if isinstance(text, str) else text
+
+
 def clean_lyrics(raw):
     """raw: [(time, text)] -> [{t, d, w}] with line-end '+' markers."""
     syl = []   # (time, text, line_end_after)
-    for t, text in raw:
+    for t, text in sorted(raw, key=lambda r: r[0]):
+        text = strip_tags(text)
         if text.strip() == "+":
             continue
         w = text.strip().lstrip("+").replace("^", "").replace("%", "").replace("$", "")
@@ -318,7 +327,7 @@ def _apply_delay(data, d):
             e["time"] -= d
         data["keys"][diff] = keep(evs, lambda e: e["time"])
     data["lyrics"] = keep([(t - d, w) for t, w in data["lyrics"]], lambda x: x[0])
-    data["sections"] = keep([(t - d, n) for t, n in data["sections"]], lambda x: x[0])
+    data["sections"] = keep([(t - d, strip_tags(n)) for t, n in data["sections"]], lambda x: x[0])
     data["vocal_notes"] = keep([(t - d, du, m) for t, du, m in data["vocal_notes"]],
                                lambda x: x[0])
     for inst in data["markers"].values():
@@ -361,8 +370,8 @@ def convert(folder, out_path, ffmpeg=None, log=print, include_five_fret=False,
     if delay:
         log(f"  delay    {delay:+.3f} s applied")
         _apply_delay(data, delay)
-    title = ini.get("name") or ini.get("title") or meta.get("Name") or os.path.basename(folder)
-    artist = ini.get("artist") or meta.get("Artist") or "Unknown"
+    title = strip_tags(ini.get("name") or ini.get("title") or meta.get("Name") or os.path.basename(folder))
+    artist = strip_tags(ini.get("artist") or meta.get("Artist") or "Unknown")
 
     # beat timeline
     bars, beats = 0, []
@@ -508,7 +517,7 @@ def convert(folder, out_path, ffmpeg=None, log=print, include_five_fret=False,
 
         manifest = {"feedpak_version": FEEDPAK_VERSION, "title": title, "artist": artist}
         if ini.get("album"):
-            manifest["album"] = ini["album"]
+            manifest["album"] = strip_tags(ini["album"])
         if str(ini.get("year", "")).strip().isdigit():
             manifest["year"] = int(ini["year"])
         manifest["duration"] = round(duration, 3)
@@ -521,7 +530,7 @@ def convert(folder, out_path, ffmpeg=None, log=print, include_five_fret=False,
         manifest["arrangements"] = sorted(arrs, key=lambda a: _prio.get(a["name"], 99))
         manifest.update(extras)
         if ini:
-            manifest["x_clonehero_ini"] = {k: v for k, v in ini.items()}
+            manifest["x_clonehero_ini"] = {k: strip_tags(v) for k, v in ini.items()}
         manifest["x_converted_from"] = "clone-hero"
         with open(os.path.join(tmp, "manifest.yaml"), "w", encoding="utf-8") as fh:
             yaml.safe_dump(manifest, fh, sort_keys=False, allow_unicode=True)
