@@ -200,6 +200,8 @@ def _gather_audio(folder, build, ffmpeg, log):
     if any(not p.lower().endswith(".ogg") for p in files.values()) and not ffmpeg:
         raise RuntimeError("FFmpeg is needed to convert this song's audio.")
     full = files.pop("song", None)
+    if not full and len(files) == 1:       # a lone audio file is the whole song's mix
+        full = files.popitem()[1]
     if full:
         _to_ogg(full, os.path.join(build, "stems", "full.ogg"), ffmpeg)
         stems.append({"id": "full", "file": "stems/full.ogg", "default": True})
