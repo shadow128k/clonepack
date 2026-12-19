@@ -1,0 +1,342 @@
+"""Convert one Clone Hero song folder into a standalone FeedPak.
+
+Timing is kept exactly as the Clone Hero chart has it (no re-alignment).
+"""
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import zipfile
+
+import yaml
+
+from . import chart as chart_reader
+from . import ini as ini_reader
+from . import mid as mid_reader
+from .feedpak import _KIT, _NAMES, _ORDER, _ORDER_KICKFIRST, pad_for
+
+FEEDPAK_VERSION = "1.14.0"
+_LANE_SF = {0: (0, 5), 1: (1, 1), 2: (2, 2), 3: (3, 3), 4: (4, 4), 5: (5, 1)}
+_KEY_BASES = (24, 36, 48, 60, 72, 84)
+_AUDIO_EXT = (".ogg", ".opus", ".mp3", ".wav", ".flac", ".m4a")
+
+
+def _r(x):
+    return round(float(x), 3)
+
+
+def _find(folder, *names):
+    for n in names:
+        for f in os.listdir(folder):
+            if f.lower() == n.lower():
+                return os.path.join(folder, f)
+    return None
+
+
+# ---------------------------------------------------------------- arrangements
+def _note(t, s, f, sus=0.0, **flags):
+    out = {"t": _r(t), "s": s, "f": f}
+    if sus > 0:
+        out["sus"] = _r(sus)
+    out.update({k: True for k, v in flags.items() if v})
+    return out
+
+
+def _guitar_notes(events):
+    notes = []
+    for e in events:
+        for lane in e["lanes"]:
+            s, f = _LANE_SF[lane]
+            notes.append(_note(e["time"], s, f, e["sus"], ho=e["hopo"] and not e["tap"],
+                               tp=e["tap"]))
+    return notes
+
+
+def _key_notes(events):
+    notes = []
+    for e in events:
+        p = e["pitch"] - 12
+        base = max([b for b in _KEY_BASES if b <= p], default=None)
+        s = _KEY_BASES.index(base) if base is not None else 0
+        f = p - base if base is not None else max(0, p - 24)
+        notes.append(_note(e["time"], s, f, e["sus"]))
+    return notes
+
+
+def _drum_notes(hits, score):
+    out = []
+    for h in sorted(hits, key=lambda h: (round(h["time"], 3), _ORDER_KICKFIRST.index(h["pad"]))):
+        k = _KIT[h["pad"]]
+        if score:
+            s, f, mt = k[2]
+            out.append(_note(h["time"], s, f, mt=mt))
+        else:
+            out.append(_note(h["time"], *k[1]))
+    return out
+
+
+def _dedupe(hits):
+    seen, out = set(), []
+    for h in hits:
+        key = (round(h["time"], 3), h["pad"])
+        if key not in seen:
+            seen.add(key)
+            out.append(h)
+    return out
+
+
+def _arrangement(name, tuning, by_diff, make_notes, beats, anchors_fn=None):
+    """by_diff: {difficulty 0-3: source events}. Top level = hardest difficulty."""
+    diffs = sorted(by_diff)
+    top = by_diff[diffs[-1]]
+    arr = {"name": name, "tuning": tuning, "capo": 0, "notes": make_notes(top),
+           "chords": [], "anchors": anchors_fn(top) if anchors_fn else [],
+           "handshapes": [], "templates": [], "phrases": None, "beats": beats}
+    if len(diffs) >= 2:
+        last = max((n["t"] + n.get("sus", 0)) for n in arr["notes"]) if arr["notes"] else 0
+        levels = []
+        for i, d in enumerate(diffs):
+            notes = make_notes(by_diff[d])
+            levels.append({"difficulty": round(i * 100 / (len(diffs) - 1)),
+                           "notes": notes, "chords": [],
+                           "anchors": anchors_fn(by_diff[d]) if anchors_fn else [],
+                           "handshapes": []})
+        arr["phrases"] = [{"start_time": 0.0, "end_time": _r(last + 0.5),
+                           "max_difficulty": 100, "levels": levels}]
+    return arr
+
+
+def _drum_anchor(hits_notes):
+    return [{"time": 0.0, "fret": 0, "width": 25}]
+
+
+# --------------------------------------------------------------------- lyrics
+def clean_lyrics(raw):
+    """raw: [(time, text)] -> [{t, d, w}] with line-end '+' markers."""
+    syl = []   # (time, text, line_end_after)
+    for t, text in raw:
+        if text.strip() == "+":
+            continue
+        w = text.strip().lstrip("+").replace("^", "").replace("%", "").replace("$", "")
+        w = w.replace("#", "").strip()
+        if not w:
+            if syl:
+                syl[-1] = (syl[-1][0], syl[-1][1], True)
+            continue
+        syl.append((t, w, False))
+    if syl:
+        syl[-1] = (syl[-1][0], syl[-1][1], True)
+    out = []
+    for i, (t, w, end) in enumerate(syl):
+        d = min(5.0, syl[i + 1][0] - t) if i + 1 < len(syl) else 0.5
+        d = max(0.05, d)
+        if end and not w.endswith("-") and not w.endswith("+"):
+            w += "+"
+        out.append({"t": _r(t), "d": _r(d), "w": w})
+    return out
+
+
+def pair_pitches(lyrics, notes):
+    """Pair each syllable with the nearest unused vocal note within 100 ms."""
+    used, out = set(), []
+    for ly in lyrics:
+        best, bd = None, 0.1001
+        for i, (t, d, midi) in enumerate(notes):
+            if i in used:
+                continue
+            dist = abs(t - ly["t"])
+            if dist < bd:
+                best, bd = i, dist
+        if best is not None:
+            used.add(best)
+            out.append({"t": ly["t"], "d": ly["d"], "midi": notes[best][2]})
+    return out
+
+
+# ---------------------------------------------------------------------- audio
+def _ffmpeg(path):
+    if path:
+        return path
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    local = os.path.join(os.getcwd(), "tools", "ffmpeg.exe")
+    return local if os.path.isfile(local) else None
+
+
+def _to_ogg(src, dst, ffmpeg):
+    if src.lower().endswith(".ogg"):
+        shutil.copyfile(src, dst)
+        return
+    subprocess.run([ffmpeg, "-y", "-v", "error", "-i", src, "-vn", "-c:a", "libvorbis",
+                    "-q:a", "5", dst], check=True)
+
+
+def _duration(path, ffmpeg):
+    if not ffmpeg:
+        return None
+    r = subprocess.run([ffmpeg, "-i", path], capture_output=True, text=True)
+    m = re.search(r"Duration:\s*(\d+):(\d+):([\d.]+)", r.stderr)
+    return int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3]) if m else None
+
+
+def _gather_audio(folder, build, ffmpeg, log):
+    """Copy/convert the song's audio into build/stems. Returns (stems, duration)."""
+    files = {}
+    for f in sorted(os.listdir(folder)):
+        stem, ext = os.path.splitext(f)
+        if ext.lower() in _AUDIO_EXT and os.path.getsize(os.path.join(folder, f)) > 2048 \
+                and stem.lower() not in ("preview", "crowd"):
+            files.setdefault(stem.lower(), os.path.join(folder, f))
+    stems, duration = [], None
+    (build / "stems").mkdir(exist_ok=True) if hasattr(build, "mkdir") else None
+    if not files:
+        log("  warning: no audio found in the Clone Hero folder")
+        return stems, None
+    if any(not p.lower().endswith(".ogg") for p in files.values()) and not ffmpeg:
+        raise RuntimeError("FFmpeg is needed to convert this song's audio.")
+    full = files.pop("song", None)
+    if full:
+        _to_ogg(full, os.path.join(build, "stems", "full.ogg"), ffmpeg)
+        stems.append({"id": "full", "file": "stems/full.ogg", "default": True})
+        duration = _duration(full, ffmpeg)
+    for name, path in files.items():
+        sid = re.sub(r"[^a-z0-9_]+", "_", name) or "stem"
+        _to_ogg(path, os.path.join(build, "stems", f"{sid}.ogg"), ffmpeg)
+        stems.append({"id": sid, "file": f"stems/{sid}.ogg", "default": not full and not stems})
+        duration = duration or _duration(path, ffmpeg)
+    log(f"  audio     {len(stems)} file(s)")
+    return stems, duration
+
+
+# ----------------------------------------------------------------------- main
+def convert(folder, out_path, ffmpeg=None, log=print):
+    """Convert a Clone Hero song folder to a FeedPak file at out_path."""
+    ffmpeg = _ffmpeg(ffmpeg)
+    mid_path = _find(folder, "notes.mid")
+    chart_path = _find(folder, "notes.chart")
+    ini_path = _find(folder, "song.ini")
+    ini = ini_reader.parse(ini_path) if ini_path else {}
+    five_hint = str(ini.get("five_lane_drums", "")).lower() in ("true", "1", "yes", "on")
+    pro_hint = str(ini.get("pro_drums", "")).lower() in ("true", "1", "yes", "on")
+    data = None
+    if mid_path:
+        try:
+            data = mid_reader.parse(mid_path, five_lane=five_hint and not pro_hint)
+        except Exception as exc:
+            if not chart_path:
+                raise
+            log(f"  warning: MIDI unreadable ({exc}); using the .chart")
+    if data is None:
+        if not chart_path:
+            raise FileNotFoundError("No notes.mid or notes.chart in the folder.")
+        data = chart_reader.parse(chart_path)
+    meta = data["song_meta"]
+    title = ini.get("name") or ini.get("title") or meta.get("Name") or os.path.basename(folder)
+    artist = ini.get("artist") or meta.get("Artist") or "Unknown"
+
+    # beat timeline
+    bars, beats = 0, []
+    for t, down in zip(data["beats"], data["downbeats"]):
+        if down:
+            bars += 1
+        beats.append({"time": _r(t), "measure": bars if down else -1})
+
+    tmp = tempfile.mkdtemp(prefix="ch2fp-")
+    try:
+        os.makedirs(os.path.join(tmp, "arrangements"))
+        os.makedirs(os.path.join(tmp, "stems"))
+        arrs, extras = [], {}
+
+        def add(aid, display, typ, payload, tuning):
+            with open(os.path.join(tmp, "arrangements", f"{aid}.json"), "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, ensure_ascii=False, separators=(",", ":"))
+            arrs.append({"id": aid, "name": display, "file": f"arrangements/{aid}.json",
+                         "tuning": tuning, "capo": 0, "type": typ})
+
+        for kind, display in (("lead", "Lead"), ("rhythm", "Rhythm"), ("bass", "Bass")):
+            if kind in data["parts"]:
+                arr = _arrangement(display, [0] * 6, data["parts"][kind], _guitar_notes, beats)
+                add(kind, display, "guitar", arr, [0] * 6)
+                log(f"  {kind:<8} {len(arr['notes'])} notes")
+        if data["keys"]:
+            tun = [-16, -9, -2, 5, 13, 20]
+            arr = _arrangement("Keys", tun, data["keys"], _key_notes, beats)
+            add("keys", "Keys", "piano", arr, tun)
+            log(f"  keys     {len(arr['notes'])} notes")
+        if data["drums_by_diff"]:
+            fmt = data["drum_format"]
+            by = {}
+            for d, hits in data["drums_by_diff"].items():
+                by[d] = _dedupe([dict(h, pad=pad_for(h, fmt)) for h in hits])
+            arr = _arrangement("drums", [0] * 6, by, lambda h: _drum_notes(h, False),
+                               beats, _drum_anchor)
+            add("drums", "Drums", "drums", arr, [0] * 6)
+            sc = _arrangement("drums_score", [0] * 6, by, lambda h: _drum_notes(h, True), beats)
+            add("drums_score", "Drums Score", "drums_score", sc, [0] * 6)
+            top = by[max(by)]
+            used = [p for p in _ORDER if any(h["pad"] == p for h in top)]
+            tab = {"version": 1, "name": "Drums",
+                   "kit": [{"id": p, "name": _NAMES[p]} for p in used],
+                   "hits": [{"t": _r(h["time"]), "p": h["pad"]} for h in sorted(
+                       top, key=lambda h: (round(h["time"], 3), _ORDER_KICKFIRST.index(h["pad"])))]}
+            with open(os.path.join(tmp, "drum_tab_drums.json"), "w", encoding="utf-8") as fh:
+                json.dump(tab, fh, ensure_ascii=False, separators=(",", ":"))
+            extras["drum_tab"] = "drum_tab_drums.json"
+            log(f"  drums    {len(arr['notes'])} hits ({fmt}, {len(by)} difficulties)")
+
+        with open(os.path.join(tmp, "song_timeline.json"), "w") as fh:
+            json.dump({"version": 1, "beats": beats, "sections": []}, fh, separators=(",", ":"))
+        extras["song_timeline"] = "song_timeline.json"
+
+        lyrics = clean_lyrics(data["lyrics"])
+        if lyrics:
+            with open(os.path.join(tmp, "lyrics.json"), "w", encoding="utf-8") as fh:
+                json.dump(lyrics, fh, ensure_ascii=False, separators=(",", ":"))
+            extras["lyrics"] = "lyrics.json"
+            pitch = pair_pitches(lyrics, data["vocal_notes"])
+            if pitch:
+                with open(os.path.join(tmp, "vocal_pitch.json"), "w") as fh:
+                    json.dump({"version": 1, "notes": pitch}, fh, separators=(",", ":"))
+                extras["vocal_pitch"] = "vocal_pitch.json"
+            log(f"  lyrics   {len(lyrics)} syllables, {len(pitch) if lyrics else 0} with pitch")
+
+        stems, duration = _gather_audio(folder, tmp, ffmpeg, log)
+        if "song_length" in ini and ini["song_length"].isdigit():
+            duration = int(ini["song_length"]) / 1000.0
+        if not duration:
+            duration = max([b["time"] for b in beats] + [0]) + 2
+
+        cover = _find(folder, "album.png", "album.jpg", "album.jpeg")
+        if cover:
+            ext = os.path.splitext(cover)[1].lower()
+            shutil.copyfile(cover, os.path.join(tmp, "cover" + ext))
+            extras["cover"] = "cover" + ext
+
+        manifest = {"feedpak_version": FEEDPAK_VERSION, "title": title, "artist": artist}
+        if ini.get("album"):
+            manifest["album"] = ini["album"]
+        if str(ini.get("year", "")).strip().isdigit():
+            manifest["year"] = int(ini["year"])
+        manifest["duration"] = round(duration, 3)
+        manifest["stems"] = [{"id": s["id"], "file": s["file"],
+                              "default": "on" if s["default"] else "off"} for s in stems]
+        manifest["arrangements"] = arrs
+        manifest.update(extras)
+        manifest["x_converted_from"] = "clone-hero"
+        with open(os.path.join(tmp, "manifest.yaml"), "w", encoding="utf-8") as fh:
+            yaml.safe_dump(manifest, fh, sort_keys=False, allow_unicode=True)
+
+        if os.path.exists(out_path):
+            os.remove(out_path)
+        with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            for root, _, files in os.walk(tmp):
+                for f in sorted(files):
+                    p = os.path.join(root, f)
+                    zf.write(p, os.path.relpath(p, tmp).replace(os.sep, "/"))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return out_path

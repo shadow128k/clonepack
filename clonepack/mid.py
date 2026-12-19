@@ -1,0 +1,175 @@
+"""Read a Clone Hero / Rock Band style MIDI file."""
+import struct
+from .timemap import TimeMap
+from .parts import DIFFS, OPEN, guitar_events, key_events
+
+_BASE = {3: 96, 2: 84, 1: 72, 0: 60}
+_TOM_MARK = {110: "yellow", 111: "blue", 112: "green"}
+_KEY_TRACK = {"PART REAL_KEYS_X": 3, "PART REAL_KEYS_H": 2,
+              "PART REAL_KEYS_M": 1, "PART REAL_KEYS_E": 0}
+
+
+def _vlq(b, i):
+    v = 0
+    while True:
+        c = b[i]; i += 1
+        v = (v << 7) | (c & 0x7F)
+        if not c & 0x80:
+            return v, i
+
+
+def _tracks(b):
+    if b[:4] != b"MThd":
+        raise ValueError("not a MIDI file")
+    _, ntr, div = struct.unpack(">HHH", b[8:14])
+    if div & 0x8000:
+        raise ValueError("SMPTE timing not supported")
+    i, out = 8 + struct.unpack(">I", b[4:8])[0], []
+    while i + 8 <= len(b):
+        cid, ln = b[i:i + 4], struct.unpack(">I", b[i + 4:i + 8])[0]
+        body = b[i + 8:i + 8 + ln]; i += 8 + ln
+        if cid != b"MTrk":
+            continue
+        tick, p, status, evs = 0, 0, 0, []
+        while p < len(body):
+            d, p = _vlq(body, p); tick += d
+            if body[p] & 0x80:
+                status = body[p]; p += 1
+            if status == 0xFF:
+                typ = body[p]; ln2, p = _vlq(body, p + 1)
+                evs.append((tick, "meta", typ, body[p:p + ln2])); p += ln2
+            elif status in (0xF0, 0xF7):
+                ln2, p = _vlq(body, p); p += ln2
+            else:
+                n = 1 if status >> 4 in (0xC, 0xD) else 2
+                if status >> 4 in (8, 9):
+                    on = (status >> 4 == 9 and body[p + 1] > 0)
+                    evs.append((tick, "on" if on else "off", body[p], body[p + 1]))
+                p += n
+        out.append(evs)
+    return div, out
+
+
+def _spans(evs):
+    """note number -> [(start, end)]; a note never closed lasts forever."""
+    open_, out = {}, {}
+    for t, kind, a, _ in evs:
+        if kind == "on":
+            open_.setdefault(a, t)
+        elif kind == "off" and a in open_:
+            out.setdefault(a, []).append((open_.pop(a), t))
+    for a, t in open_.items():
+        out.setdefault(a, []).append((t, 10 ** 12))
+    return out
+
+
+def _in(spans, a):
+    lst = spans.get(a, [])
+    return lambda t: any(s <= t < e for s, e in lst)
+
+
+def _text(raw):
+    return raw.decode("utf-8", errors="replace").strip()
+
+
+def _drum_track(evs, five_hint):
+    spans = _spans(evs)
+    five = five_hint or any(k == "on" and a in (101, 89, 77, 65) for _, k, a, _ in evs)
+    toms = {c: _in(spans, n) for n, c in _TOM_MARK.items()}
+    names = ["kick", "red", "yellow", "blue", "orange", "green"] if five else \
+        ["kick", "red", "yellow", "blue", "green"]
+    by_diff = {}
+    for d, base in _BASE.items():
+        hits = []
+        for t, kind, a, _ in evs:
+            if kind != "on":
+                continue
+            if a == base - 1:
+                hits.append(dict(tick=t, lane="kick", cymbal=False, double_kick=True))
+            elif base <= a < base + len(names):
+                lane = names[a - base]
+                cym = (not five) and lane in toms and not toms[lane](t)
+                hits.append(dict(tick=t, lane=lane, cymbal=cym, double_kick=False))
+        if hits:
+            by_diff[d] = sorted(hits, key=lambda h: h["tick"])
+    return by_diff, five
+
+
+def _guitar_track(evs, res, tm):
+    spans = _spans(evs)
+    taps = _in(spans, 104)
+    out = {}
+    for d, base in _BASE.items():
+        notes = []
+        for lane_note, lane in [(base + i, i) for i in range(5)] + [(base - 1, OPEN)]:
+            for s, e in spans.get(lane_note, []):
+                notes.append((s, lane, e - s if e < 10 ** 11 and e - s > res // 4 else 0))
+        if notes:
+            out[d] = guitar_events(notes, _in(spans, base + 5), _in(spans, base + 6),
+                                   taps, res, tm)
+    return out
+
+
+def parse(path, five_lane=False):
+    div, tracks = _tracks(open(path, "rb").read())
+    tempos, sigs, named = [], [], {}
+    for evs in tracks:
+        name = None
+        for t, kind, a, b in evs:
+            if kind == "meta" and a == 3 and name is None:
+                name = _text(b)
+            elif kind == "meta" and a == 0x51 and len(b) == 3:
+                tempos.append((t, int.from_bytes(b, "big")))
+            elif kind == "meta" and a == 0x58 and len(b) >= 2:
+                sigs.append((t, b[0], 2 ** b[1]))
+        if name:
+            named.setdefault(name.upper(), evs)
+    tm = TimeMap(div, tempos, sigs)
+
+    drums_by_diff, five = {}, False
+    if "PART DRUMS" in named:
+        drums_by_diff, five = _drum_track(named["PART DRUMS"], five_lane)
+    for hits in drums_by_diff.values():
+        for h in hits:
+            h["time"] = tm.seconds(h["tick"])
+
+    parts = {}
+    g = named.get("PART GUITAR") or named.get("T1 GEMS")
+    if g:
+        parts["lead"] = _guitar_track(g, div, tm)
+    b = named.get("PART BASS") or named.get("PART RHYTHM")
+    if b:
+        parts["bass"] = _guitar_track(b, div, tm)
+    keys = {}
+    for tname, d in _KEY_TRACK.items():
+        if tname in named:
+            sp = _spans(named[tname])
+            notes = [(s, a, e - s if e < 10 ** 11 else 0)
+                     for a, lst in sp.items() if 21 <= a <= 108 for s, e in lst]
+            if notes:
+                keys[d] = key_events(notes, tm)
+
+    lyrics, vocal_notes = [], []
+    v = named.get("PART VOCALS") or named.get("VOCALS")
+    if v:
+        for t, kind, a, b2 in v:
+            if kind == "meta" and a in (1, 5):
+                txt = _text(b2)
+                if txt and not txt.startswith(("[", "(")):
+                    lyrics.append((tm.seconds(t), txt))
+        for a, lst in _spans(v).items():
+            if 36 <= a <= 84:
+                for s, e in lst:
+                    if e < 10 ** 11:
+                        vocal_notes.append((tm.seconds(s), tm.seconds(e) - tm.seconds(s), a))
+        vocal_notes.sort()
+        lyrics.sort(key=lambda x: x[0])
+
+    drums = drums_by_diff.get(3, [])
+    last = max([d["tick"] for hits in drums_by_diff.values() for d in hits] +
+               [e["tick"] for p in parts.values() for lst in p.values() for e in lst] + [0])
+    beats, downs = tm.beats(last)
+    return dict(song_meta={}, resolution=div, timemap=tm, beats=beats, downbeats=downs,
+                drums=drums, drums_by_diff=drums_by_diff,
+                drum_format="five" if five else "pro", parts=parts, keys=keys,
+                lyrics=lyrics, vocal_notes=vocal_notes, offset=0.0)
