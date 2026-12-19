@@ -586,4 +586,8 @@ def convert(folder, out_path, ffmpeg=None, log=print, include_five_fret=False,
                 time.sleep(0.5)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            os.remove(out_path + ".part")
+        except OSError:
+            pass
     return out_path
