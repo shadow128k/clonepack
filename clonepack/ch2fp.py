@@ -365,6 +365,14 @@ def convert(folder, out_path, ffmpeg=None, log=print, include_five_fret=False):
         if not duration:
             duration = max([b["time"] for b in beats] + [0]) + 2
 
+        prev = next((os.path.join(folder, f) for f in sorted(os.listdir(folder))
+                     if os.path.splitext(f)[0].lower() == "preview"
+                     and f.lower().endswith(_AUDIO_EXT)), None)
+        if prev:
+            _to_ogg(prev, os.path.join(tmp, "preview.ogg"), ffmpeg)
+            extras["preview"] = "preview.ogg"
+            log("  preview   preview.ogg")
+
         cover = _find(folder, "album.png", "album.jpg", "album.jpeg")
         if cover:
             ext = os.path.splitext(cover)[1].lower()
