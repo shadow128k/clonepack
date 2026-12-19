@@ -286,17 +286,19 @@ def _gather_audio(folder, build, ffmpeg, log, rhythm_is_bass=False):
     stems, duration = [], None
     (build / "stems").mkdir(exist_ok=True) if hasattr(build, "mkdir") else None
     if not files:
-        log("  warning: no audio found in the Clone Hero folder")
-        return stems, None
+        raise RuntimeError("no audio found in the Clone Hero folder")
     if any(not p.lower().endswith(".ogg") for p in files.values()) and not ffmpeg:
         raise RuntimeError("FFmpeg is needed to convert this song's audio.")
     full = files.pop("song", None)
     if not full and len(files) == 1:       # a lone audio file is the whole song's mix
         full = files.popitem()[1]
-    if full and files and ffmpeg:
+    mix_only = False
+    if not full and len(files) >= 2 and ffmpeg:
+        mix_only = True                    # no song.ogg: the mix is all the tracks added together
+    if (full and files and ffmpeg) or mix_only:
         # Clone Hero plays song.ogg together with the other tracks, so song.ogg alone is
         # only the backing. The "full" mix is all of them added together.
-        srcs = [full] + list(files.values())
+        srcs = ([full] if full else []) + list(files.values())
         cmd = [ffmpeg, "-y", "-v", "error"]
         for sp in srcs:
             cmd += ["-i", sp]
@@ -304,9 +306,10 @@ def _gather_audio(folder, build, ffmpeg, log, rhythm_is_bass=False):
                 "-c:a", "libvorbis", "-q:a", "5", os.path.join(build, "stems", "full.ogg")]
         subprocess.run(cmd, check=True)
         stems.append({"id": "full", "file": "stems/full.ogg", "default": True})
-        _to_ogg(full, os.path.join(build, "stems", "backing.ogg"), ffmpeg)
-        stems.append({"id": "backing", "file": "stems/backing.ogg", "default": False})
-        duration = _duration(full, ffmpeg)
+        if full:
+            _to_ogg(full, os.path.join(build, "stems", "backing.ogg"), ffmpeg)
+            stems.append({"id": "backing", "file": "stems/backing.ogg", "default": False})
+        duration = _duration(full or next(iter(files.values())), ffmpeg)
     elif full:
         _to_ogg(full, os.path.join(build, "stems", "full.ogg"), ffmpeg)
         stems.append({"id": "full", "file": "stems/full.ogg", "default": True})
@@ -316,7 +319,7 @@ def _gather_audio(folder, build, ffmpeg, log, rhythm_is_bass=False):
     for name, path in files.items():
         sid = re.sub(r"[^a-z0-9_]+", "_", name) or "stem"
         _to_ogg(path, os.path.join(build, "stems", f"{sid}.ogg"), ffmpeg)
-        stems.append({"id": sid, "file": f"stems/{sid}.ogg", "default": not full and not stems})
+        stems.append({"id": sid, "file": f"stems/{sid}.ogg", "default": not full})
         duration = duration or _duration(path, ffmpeg)
     log(f"  audio     {len(stems)} file(s)")
     return stems, duration
@@ -531,6 +534,8 @@ def convert(folder, out_path, ffmpeg=None, log=print, include_five_fret=False,
         elif ffmpeg and any(st["id"] == "full" for st in stems):
             ps = str(ini.get("preview_start_time", "0")).strip()
             start = max(0.0, int(ps) / 1000.0) if ps.lstrip("-").isdigit() else 0.0
+            if duration and start > duration - 10:
+                start = 0.0
             subprocess.run([ffmpeg, "-y", "-v", "error", "-ss", f"{start:.3f}", "-t", "28",
                             "-i", os.path.join(tmp, "stems", "full.ogg"), "-vn",
                             "-c:a", "libvorbis", "-q:a", "4", os.path.join(tmp, "preview.ogg")],

@@ -1,21 +1,50 @@
 # clonepack
 
-Turns a Clone Hero song folder into a FeedPak.
+Turns Clone Hero songs into FeedPak files (`.feedpak`) for FeedBack.
 
-Reads `notes.mid` (or `notes.chart`), `song.ini`, the audio and `album.*`, and writes one
-`.feedpak` with pro guitar, pro bass, pro keys, drums (all four difficulties, plus a
-drum score and drum tab), lyrics with pitch, the beat map, the audio and the cover.
-Ordinary five-fret guitar/bass/rhythm notes are left out unless you pass `--five-fret`;
-the simplified 5-lane keys part only with `--five-lane-keys`.
-Point it at a folder of songs instead of one song to convert them all (`--limit N` to try a few).
-Star power, solos and drum fills go in `clonehero_markers.json`, harmony vocals in
-`clonehero_harmony.json`, and every `song.ini` key in the manifest under `x_clonehero_ini`.
+Give it one song folder, or a folder full of songs, and it writes one `.feedpak` per song.
 Timing is kept exactly as the Clone Hero chart has it.
 
-    pip install -r requirements.txt
-    python -m clonepack "<song folder>" "<output.feedpak>" --ffmpeg path\to\ffmpeg.exe
+## Quick start
 
-FFmpeg is only needed when the song's audio is not already `.ogg`.
+You need Python 3.9+ and, for most songs, [FFmpeg](https://ffmpeg.org/).
+
+    pip install -r requirements.txt
+
+    # one song
+    python -m clonepack "C:\Songs\Artist - Title" "Artist - Title.feedpak" --ffmpeg C:\tools\ffmpeg.exe
+
+    # a whole library (skips songs already converted; --limit 20 to try a few first)
+    python -m clonepack "C:\Songs" "C:\Output" --ffmpeg C:\tools\ffmpeg.exe
+
+FFmpeg is found automatically if it is on your PATH or in `tools\ffmpeg.exe`.
+
+## What goes in the FeedPak
+
+- **Drums**, all four difficulties, plus a drum score and drum tab (pro or 5-lane charts).
+- **Pro guitar (Lead) and pro bass**, as chords and single notes. Muted notes, taps,
+  harmonics and bends are kept.
+- **Pro keys** (and, with `--five-lane-keys`, the simplified 5-lane keys).
+- **Lyrics** with line breaks and pitch, vocal sheet music, and harmony vocals.
+- **Audio:** a full mix (all tracks added together) plus each separate track, which you can
+  mute in FeedBack. A short preview clip is used, or cut from the song if there isn't one.
+- Beat map, section names, cover art, and every `song.ini` setting.
+- Star power, solos and drum fills are saved in `clonehero_markers.json`; harmony vocals in
+  `clonehero_harmony.json`; the `song.ini` settings under `x_clonehero_ini` in the manifest.
+
+Ordinary five-fret guitar/bass/rhythm notes are left out unless you pass `--five-fret`.
+A song with no drums, pro guitar/bass or keys (and no `--five-fret`) is skipped, since there
+would be nothing to play.
+
+## Options
+
+| Option | What it does |
+| --- | --- |
+| `--ffmpeg PATH` | where FFmpeg is |
+| `--five-fret` | also copy the ordinary five-fret guitar, bass and rhythm notes |
+| `--five-lane-keys` | also copy the simplified 5-lane keys part |
+| `--overwrite` | folder mode: redo songs that were already converted |
+| `--limit N` | folder mode: stop after N songs |
 
 ## How it was made
 
@@ -25,8 +54,16 @@ not contain code from any other Clone Hero converter.
 
 ## Known gaps
 
-- Pro guitar/bass slides, bends and strum directions are not carried over.
-- Only checked on a handful of songs.
+- Pro guitar/bass **slides** and strum directions are not carried over (no marker for them
+  has been found in Rock Band charts). The code to write slides is ready if one is found.
+- **Bends** are marked, but Rock Band does not say how far, so each is set to a whole step.
+- Song `delay` is applied by shifting every note earlier by the delay; the direction has not
+  been confirmed on a song that has both a delay and notes.
+- Tested on a limited set of songs.
+
+## Tests
+
+    python tests/test_readers.py
 
 ## Licence
 

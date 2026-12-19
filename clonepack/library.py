@@ -51,13 +51,19 @@ def convert_library(root, out_dir, overwrite=False, limit=None, log=print, **opt
         except ch2fp.NothingToPlay as exc:
             nothing += 1
             log(f"   skipped: {exc}")
-            if os.path.exists(out):
-                os.remove(out)
+            try:
+                if os.path.exists(out):
+                    os.remove(out)
+            except OSError:
+                pass
         except Exception as exc:
             failed.append((folder, str(exc)))
             log(f"   FAILED: {exc}")
-            if os.path.exists(out):
-                os.remove(out)
+            try:
+                if os.path.exists(out):
+                    os.remove(out)
+            except OSError:
+                pass
     log(f"Done: {done} converted, {skipped} already there, {nothing} skipped (nothing to play), "
         f"{len(failed)} failed.")
     return done, skipped, failed
