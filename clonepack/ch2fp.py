@@ -16,6 +16,7 @@ import yaml
 from . import chart as chart_reader
 from . import ini as ini_reader
 from . import mid as mid_reader
+from .notation import vocal_notation
 from .feedpak import _KIT, _NAMES, _ORDER, _ORDER_KICKFIRST, pad_for
 
 FEEDPAK_VERSION = "1.14.0"
@@ -345,6 +346,14 @@ def convert(folder, out_path, ffmpeg=None, log=print):
                     json.dump({"version": 1, "notes": pitch}, fh, separators=(",", ":"))
                 extras["vocal_pitch"] = "vocal_pitch.json"
             log(f"  lyrics   {len(lyrics)} syllables, {len(pitch) if lyrics else 0} with pitch")
+
+        nota = vocal_notation(data["vocal_notes"], beats)
+        if nota:
+            with open(os.path.join(tmp, "notation_vocals.json"), "w", encoding="utf-8") as fh:
+                json.dump(nota, fh, separators=(",", ":"))
+            arrs.append({"id": "vocals", "name": "Vocals", "type": "vocals",
+                         "notation": "notation_vocals.json"})
+            log(f"  notation {len(nota['measures'])} bars of vocal sheet music")
 
         stems, duration = _gather_audio(folder, tmp, ffmpeg, log)
         if "song_length" in ini and ini["song_length"].isdigit():
