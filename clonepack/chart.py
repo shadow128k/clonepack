@@ -111,6 +111,8 @@ def parse(path):
             ev = m[3].strip().strip('"')
             if ev.startswith("lyric "):
                 lyrics.append((tm.seconds(int(m[1])), ev[6:]))
+            elif ev == "phrase_end":
+                lyrics.append((tm.seconds(int(m[1])) - 1e-4, ""))
             elif ev.startswith("section "):
                 sections.append((tm.seconds(int(m[1])), ev[8:].strip()))
 

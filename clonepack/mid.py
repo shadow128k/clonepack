@@ -163,8 +163,21 @@ def parse(path, five_lane=False):
                 for s, e in lst:
                     if e < 10 ** 11:
                         vocal_notes.append((tm.seconds(s), tm.seconds(e) - tm.seconds(s), a))
+        # Phrase notes (105 / 106) mark where each sung line ends: add an empty
+        # 'line break' marker at each phrase end, which clean_lyrics turns into a line end.
+        for a in (105, 106):
+            for s_, e_ in _spans(v).get(a, []):
+                if e_ < 10 ** 11:
+                    lyrics.append((tm.seconds(e_) - 1e-4, ""))
         vocal_notes.sort()
         lyrics.sort(key=lambda x: x[0])
+        # the same phrase can be marked twice (105 and 106): keep one break per spot
+        dedup = []
+        for t, w in lyrics:
+            if not w and dedup and not dedup[-1][1] and abs(dedup[-1][0] - t) < 0.01:
+                continue
+            dedup.append((t, w))
+        lyrics = dedup
 
     sections = []
     for t, kind, a, b2 in named.get("EVENTS", []):
