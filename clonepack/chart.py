@@ -5,7 +5,8 @@ from .parts import DIFFS, OPEN, guitar_events
 
 _LINE = re.compile(r"^(\d+)\s*=\s*(\w+)\s*(.*)$")
 _LANES = {0: "kick", 1: "red", 2: "yellow", 3: "blue", 4: "orange", 5: "green"}
-_PART_SUFFIX = {"Single": "lead", "DoubleBass": "bass", "DoubleRhythm": "rhythm"}
+_PART_SUFFIX = {"Single": "lead", "DoubleBass": "bass", "DoubleRhythm": "rhythm",
+                "Keyboard": "keys_five"}
 
 
 def _sections(text):
@@ -146,6 +147,6 @@ def parse(path):
     return dict(song_meta=meta, resolution=res, timemap=tm, beats=beats, downbeats=downs,
                 drums=drums, drums_by_diff=drums_by_diff,
                 drum_format="five" if five else "pro", parts=parts,
-                keys={}, sections=sections, lyrics=lyrics, vocal_notes=[],
+                keys={}, pro={}, harmony={}, sections=sections, lyrics=lyrics, vocal_notes=[],
                 offset=float(meta.get("Offset", 0) or 0),
                 markers={k: v for k, v in markers.items() if any(v.values())})

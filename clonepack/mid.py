@@ -38,14 +38,14 @@ def _tracks(b):
                 status = body[p]; p += 1
             if status == 0xFF:
                 typ = body[p]; ln2, p = _vlq(body, p + 1)
-                evs.append((tick, "meta", typ, body[p:p + ln2])); p += ln2
+                evs.append((tick, "meta", typ, body[p:p + ln2], 0)); p += ln2
             elif status in (0xF0, 0xF7):
                 ln2, p = _vlq(body, p); p += ln2
             else:
                 n = 1 if status >> 4 in (0xC, 0xD) else 2
                 if status >> 4 in (8, 9):
                     on = (status >> 4 == 9 and body[p + 1] > 0)
-                    evs.append((tick, "on" if on else "off", body[p], body[p + 1]))
+                    evs.append((tick, "on" if on else "off", body[p], body[p + 1], status & 15))
                 p += n
         out.append(evs)
     return div, out
@@ -54,7 +54,7 @@ def _tracks(b):
 def _spans(evs):
     """note number -> [(start, end)]; a note never closed lasts forever."""
     open_, out = {}, {}
-    for t, kind, a, _ in evs:
+    for t, kind, a, _, *_c in evs:
         if kind == "on":
             open_.setdefault(a, t)
         elif kind == "off" and a in open_:
@@ -75,14 +75,14 @@ def _text(raw):
 
 def _drum_track(evs, five_hint):
     spans = _spans(evs)
-    five = five_hint or any(k == "on" and a in (101, 89, 77, 65) for _, k, a, _ in evs)
+    five = five_hint or any(k == "on" and a in (101, 89, 77, 65) for _, k, a, _, *_c in evs)
     toms = {c: _in(spans, n) for n, c in _TOM_MARK.items()}
     names = ["kick", "red", "yellow", "blue", "orange", "green"] if five else \
         ["kick", "red", "yellow", "blue", "green"]
     by_diff = {}
     for d, base in _BASE.items():
         hits = []
-        for t, kind, a, _ in evs:
+        for t, kind, a, _, *_c in evs:
             if kind != "on":
                 continue
             if a == base - 1:
@@ -108,6 +108,40 @@ def _guitar_track(evs, res, tm):
         if notes:
             out[d] = guitar_events(notes, _in(spans, base + 5), _in(spans, base + 6),
                                    taps, res, tm)
+    return out
+
+
+_PRO_BASE = {3: 96, 2: 72, 1: 48, 0: 24}
+
+
+def _pro_track(evs, tm, max_strings):
+    """Rock Band pro guitar/bass: notes base..base+5 are strings (low to high),
+    velocity-100 is the fret, channel carries the note style."""
+    out = {}
+    pending = {}
+    notes = {d: [] for d in _PRO_BASE}
+    for t, kind, a, vel, *rest in evs:
+        ch = rest[0] if rest else 0
+        if kind == "on":
+            pending[a] = (t, vel, ch)
+        elif kind == "off" and a in pending:
+            st, v, c = pending.pop(a)
+            for d, base in _PRO_BASE.items():
+                if base <= a < base + max_strings and 100 <= v <= 122:
+                    notes[d].append((st, a - base, v - 100, t - st, c))
+    for d, lst in notes.items():
+        if not lst:
+            continue
+        by = {}
+        for st, string, fret, ln, c in sorted(lst):
+            by.setdefault(st, []).append((string, fret, c, ln))
+        evs_out = []
+        for st in sorted(by):
+            sus = max(tm.seconds(st + n[3]) - tm.seconds(st) if n[3] > tm.resolution // 4 else 0.0
+                      for n in by[st])
+            evs_out.append({"tick": st, "time": tm.seconds(st), "sus": sus,
+                            "notes": [(n[0], n[1], n[2]) for n in by[st]]})
+        out[d] = evs_out
     return out
 
 
@@ -140,7 +174,7 @@ def parse(path, five_lane=False):
     tempos, sigs, named = [], [], {}
     for evs in tracks:
         name = None
-        for t, kind, a, b in evs:
+        for t, kind, a, b, *_c in evs:
             if kind == "meta" and a == 3 and name is None:
                 name = _text(b)
             elif kind == "meta" and a == 0x51 and len(b) == 3:
@@ -165,6 +199,18 @@ def parse(path, five_lane=False):
     b = named.get("PART BASS") or named.get("PART RHYTHM")
     if b:
         parts["bass"] = _guitar_track(b, div, tm)
+    pro = {}
+    for key, names, strings in (("pro_guitar", ("PART REAL_GUITAR", "PART REAL_GUITAR_22"), 6),
+                                ("pro_bass", ("PART REAL_BASS", "PART REAL_BASS_22"), 6)):
+        track = next((named[n] for n in names if n in named), None)
+        if track:
+            res = _pro_track(track, tm, strings)
+            if res:
+                pro[key] = res
+    if "PART KEYS" in named:
+        five_keys = _guitar_track(named["PART KEYS"], div, tm)
+        if five_keys:
+            parts["keys_five"] = five_keys
     keys = {}
     for tname, d in _KEY_TRACK.items():
         if tname in named:
@@ -175,9 +221,19 @@ def parse(path, five_lane=False):
                 keys[d] = key_events(notes, tm)
 
     lyrics, vocal_notes = [], []
-    v = named.get("PART VOCALS") or named.get("VOCALS")
+    harmony = {}
+    for hname in ("HARM1", "HARM2", "HARM3"):
+        if hname in named:
+            hn = []
+            for a, lst in _spans(named[hname]).items():
+                if 36 <= a <= 84:
+                    hn += [(tm.seconds(s_), tm.seconds(e_) - tm.seconds(s_), a)
+                           for s_, e_ in lst if e_ < 10 ** 11]
+            if hn:
+                harmony[hname.lower()] = sorted(hn)
+    v = named.get("PART VOCALS") or named.get("VOCALS") or named.get("HARM1")
     if v:
-        for t, kind, a, b2 in v:
+        for t, kind, a, b2, *_c in v:
             if kind == "meta" and a in (1, 5):
                 txt = _text(b2)
                 if txt and not txt.startswith(("[", "(")):
@@ -204,7 +260,7 @@ def parse(path, five_lane=False):
         lyrics = dedup
 
     sections = []
-    for t, kind, a, b2 in named.get("EVENTS", []):
+    for t, kind, a, b2, *_c in named.get("EVENTS", []):
         if kind == "meta" and a in (1, 5):
             txt = _text(b2)
             m = re.match(r"^\[(?:section|prc_)\s*_?(.*)\]$", txt)
@@ -219,4 +275,4 @@ def parse(path, five_lane=False):
                 drums=drums, drums_by_diff=drums_by_diff,
                 drum_format="five" if five else "pro", parts=parts, keys=keys,
                 sections=sections, lyrics=lyrics, vocal_notes=vocal_notes, offset=0.0,
-                markers=_markers(named, tm))
+                markers=_markers(named, tm), pro=pro, harmony=harmony)

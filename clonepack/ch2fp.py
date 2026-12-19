@@ -56,6 +56,15 @@ def _guitar_notes(events):
     return notes
 
 
+def _pro_notes(events):
+    notes = []
+    for e in events:
+        for string, fret, ch in e["notes"]:
+            notes.append(_note(e["time"], string, fret, e["sus"], mt=(ch == 3),
+                               tp=(ch == 4), hm=(ch == 5)))
+    return notes
+
+
 def _key_notes(events):
     notes = []
     for e in events:
@@ -234,6 +243,13 @@ def _apply_delay(data, d):
             for e in evs:
                 e["time"] -= d
             lanes[diff] = keep(evs, lambda e: e["time"])
+    for lanes in data.get("pro", {}).values():
+        for diff, evs in lanes.items():
+            for e in evs:
+                e["time"] -= d
+            lanes[diff] = keep(evs, lambda e: e["time"])
+    for name, hn in data.get("harmony", {}).items():
+        data["harmony"][name] = keep([(t - d, du, m) for t, du, m in hn], lambda x: x[0])
     for diff, evs in data["keys"].items():
         for e in evs:
             e["time"] -= d
@@ -251,7 +267,8 @@ def _apply_delay(data, d):
     data["downbeats"] = [b[1] for b in first_beats]
 
 
-def convert(folder, out_path, ffmpeg=None, log=print, include_five_fret=False):
+def convert(folder, out_path, ffmpeg=None, log=print, include_five_fret=False,
+            include_five_lane_keys=False):
     """Convert a Clone Hero song folder to a FeedPak file at out_path."""
     ffmpeg = _ffmpeg(ffmpeg)
     mid_path = _find(folder, "notes.mid")
@@ -310,6 +327,17 @@ def convert(folder, out_path, ffmpeg=None, log=print, include_five_fret=False):
                 arr = _arrangement(display, [0] * 6, data["parts"][kind], _guitar_notes, beats)
                 add(kind, display, "guitar", arr, [0] * 6)
                 log(f"  {kind:<8} {len(arr['notes'])} notes")
+        for key, display, typ in (("pro_guitar", "Pro Guitar", "guitar"),
+                                  ("pro_bass", "Pro Bass", "bass")):
+            if data.get("pro", {}).get(key):
+                arr = _arrangement(display, [0] * 6, data["pro"][key], _pro_notes, beats)
+                add(key, display, typ, arr, [0] * 6)
+                log(f"  {key:<10} {len(arr['notes'])} notes")
+        if include_five_lane_keys and data["parts"].get("keys_five"):
+            arr = _arrangement("Keys (5-lane)", [0] * 6, data["parts"]["keys_five"],
+                               _guitar_notes, beats)
+            add("keys_five", "Keys (5-lane)", "guitar", arr, [0] * 6)
+            log(f"  keys_five  {len(arr['notes'])} notes")
         if data["keys"]:
             tun = [-16, -9, -2, 5, 13, 20]
             arr = _arrangement("Keys", tun, data["keys"], _key_notes, beats)
@@ -372,6 +400,15 @@ def convert(folder, out_path, ffmpeg=None, log=print, include_five_fret=False):
             extras["x_clonehero_markers"] = "clonehero_markers.json"
             log("  markers  star power / solo / fills saved")
 
+        if data.get("harmony"):
+            with open(os.path.join(tmp, "clonehero_harmony.json"), "w") as fh:
+                json.dump({"version": 1, "parts": {n: [{"t": _r(t), "d": _r(du), "midi": m}
+                                                       for t, du, m in notes]
+                                                  for n, notes in data["harmony"].items()}},
+                          fh, separators=(",", ":"))
+            extras["x_clonehero_harmony"] = "clonehero_harmony.json"
+            log(f"  harmony  {', '.join(sorted(data['harmony']))}")
+
         stems, duration = _gather_audio(folder, tmp, ffmpeg, log)
         if "song_length" in ini and ini["song_length"].isdigit():
             duration = int(ini["song_length"]) / 1000.0
@@ -402,6 +439,8 @@ def convert(folder, out_path, ffmpeg=None, log=print, include_five_fret=False):
                               "default": "on" if s["default"] else "off"} for s in stems]
         manifest["arrangements"] = arrs
         manifest.update(extras)
+        if ini:
+            manifest["x_clonehero_ini"] = {k: v for k, v in ini.items()}
         manifest["x_converted_from"] = "clone-hero"
         with open(os.path.join(tmp, "manifest.yaml"), "w", encoding="utf-8") as fh:
             yaml.safe_dump(manifest, fh, sort_keys=False, allow_unicode=True)
