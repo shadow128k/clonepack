@@ -29,10 +29,10 @@ def _label(folder):
 
 def convert_library(root, out_dir, overwrite=False, limit=None, log=print, **options):
     os.makedirs(out_dir, exist_ok=True)
-    done, skipped, failed = 0, 0, []
+    done, skipped, failed, nothing = 0, 0, [], 0
     used = set()
     for n, folder in enumerate(find_song_folders(root)):
-        if limit is not None and done + len(failed) >= limit:
+        if limit is not None and done + len(failed) + nothing >= limit:
             break
         label = _label(folder)
         out = os.path.join(out_dir, label + ".feedpak")
@@ -48,10 +48,16 @@ def convert_library(root, out_dir, overwrite=False, limit=None, log=print, **opt
         try:
             ch2fp.convert(folder, out, log=lambda *a: None, **options)
             done += 1
+        except ch2fp.NothingToPlay as exc:
+            nothing += 1
+            log(f"   skipped: {exc}")
+            if os.path.exists(out):
+                os.remove(out)
         except Exception as exc:
             failed.append((folder, str(exc)))
             log(f"   FAILED: {exc}")
             if os.path.exists(out):
                 os.remove(out)
-    log(f"Done: {done} converted, {skipped} already there, {len(failed)} failed.")
+    log(f"Done: {done} converted, {skipped} already there, {nothing} skipped (nothing to play), "
+        f"{len(failed)} failed.")
     return done, skipped, failed

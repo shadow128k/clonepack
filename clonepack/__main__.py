@@ -24,7 +24,11 @@ def main(argv=None):
     is_song = any(f.lower() in ("notes.mid", "notes.chart") for f in os.listdir(a.folder))
     if is_song:
         out = a.output or os.path.basename(os.path.normpath(a.folder)) + ".feedpak"
-        ch2fp.convert(a.folder, out, **opts)
+        try:
+            ch2fp.convert(a.folder, out, **opts)
+        except ch2fp.NothingToPlay as exc:
+            print("Skipped:", exc)
+            return 1
         print("Wrote", out)
     else:                                    # a library: convert every song inside
         from .library import convert_library

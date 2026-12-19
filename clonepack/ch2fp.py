@@ -252,6 +252,10 @@ def _duration(path, ffmpeg):
     return int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3]) if m else None
 
 
+class NothingToPlay(Exception):
+    """The song has no drums, pro guitar/bass or keys (and the five-fret switches are off)."""
+
+
 def _gather_audio(folder, build, ffmpeg, log, rhythm_is_bass=False):
     """Copy/convert the song's audio into build/stems. Returns (stems, duration)."""
     files = {}
@@ -486,6 +490,9 @@ def convert(folder, out_path, ffmpeg=None, log=print, include_five_fret=False,
             extras["x_clonehero_harmony"] = "clonehero_harmony.json"
             log(f"  harmony  {', '.join(sorted(data['harmony']))}")
 
+        if not arrs:
+            raise NothingToPlay("no drums, pro guitar/bass or keys to play "
+                                "(five-fret parts are off; use --five-fret to include them)")
         stems, duration = _gather_audio(
             folder, tmp, ffmpeg, log,
             rhythm_is_bass=bool(("bass" in data["parts"] or data.get("pro", {}).get("pro_bass"))
