@@ -60,8 +60,11 @@ def _pro_notes(events):
     notes = []
     for e in events:
         for string, fret, ch in e["notes"]:
-            notes.append(_note(e["time"], string, fret, e["sus"], mt=(ch == 3),
-                               tp=(ch == 4), hm=(ch == 5)))
+            n = _note(e["time"], string, fret, e["sus"], mt=(ch == 3),
+                      tp=(ch == 4), hm=(ch == 5))
+            if ch == 2:                 # Rock Band "bend" note; it doesn't say how far
+                n["bn"] = 1.0           # (one whole step is assumed)
+            notes.append(n)
     return notes
 
 
