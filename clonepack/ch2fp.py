@@ -391,12 +391,12 @@ def convert(folder, out_path, ffmpeg=None, log=print, include_five_fret=False,
                                    chordify=True)
                 add(kind, display, "guitar", arr, [0] * 6)
                 log(f"  {kind:<8} {len(arr['notes'])} notes")
-        for key, display, typ in (("pro_guitar", "Guitar", "guitar"),
+        for key, display, typ in (("pro_guitar", "Lead", "guitar"),
                                   ("pro_bass", "Bass", "bass")):
             if data.get("pro", {}).get(key):
                 arr = _arrangement(display, [0] * 6, data["pro"][key], _pro_notes, beats,
                                    chordify=True)
-                add(key, display, typ, arr, [0] * 6)
+                add({"pro_guitar": "lead", "pro_bass": "bass"}[key], display, typ, arr, [0] * 6)
                 log(f"  {key:<10} {len(arr['notes'])} notes")
         if include_five_lane_keys and data["parts"].get("keys_five"):
             arr = _arrangement("Keys (5-lane)", [0] * 6, data["parts"]["keys_five"],
