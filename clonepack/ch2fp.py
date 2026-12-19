@@ -193,7 +193,7 @@ def _duration(path, ffmpeg):
     return int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3]) if m else None
 
 
-def _gather_audio(folder, build, ffmpeg, log):
+def _gather_audio(folder, build, ffmpeg, log, rhythm_is_bass=False):
     """Copy/convert the song's audio into build/stems. Returns (stems, duration)."""
     files = {}
     for f in sorted(os.listdir(folder)):
@@ -215,6 +215,8 @@ def _gather_audio(folder, build, ffmpeg, log):
         _to_ogg(full, os.path.join(build, "stems", "full.ogg"), ffmpeg)
         stems.append({"id": "full", "file": "stems/full.ogg", "default": True})
         duration = _duration(full, ffmpeg)
+    if rhythm_is_bass and "rhythm" in files and "bass" not in files:
+        files["bass"] = files.pop("rhythm")   # Clone Hero plays rhythm.ogg for the bass player
     for name, path in files.items():
         sid = re.sub(r"[^a-z0-9_]+", "_", name) or "stem"
         _to_ogg(path, os.path.join(build, "stems", f"{sid}.ogg"), ffmpeg)
@@ -327,8 +329,8 @@ def convert(folder, out_path, ffmpeg=None, log=print, include_five_fret=False,
                 arr = _arrangement(display, [0] * 6, data["parts"][kind], _guitar_notes, beats)
                 add(kind, display, "guitar", arr, [0] * 6)
                 log(f"  {kind:<8} {len(arr['notes'])} notes")
-        for key, display, typ in (("pro_guitar", "Pro Guitar", "guitar"),
-                                  ("pro_bass", "Pro Bass", "bass")):
+        for key, display, typ in (("pro_guitar", "Guitar", "guitar"),
+                                  ("pro_bass", "Bass", "bass")):
             if data.get("pro", {}).get(key):
                 arr = _arrangement(display, [0] * 6, data["pro"][key], _pro_notes, beats)
                 add(key, display, typ, arr, [0] * 6)
@@ -409,7 +411,10 @@ def convert(folder, out_path, ffmpeg=None, log=print, include_five_fret=False,
             extras["x_clonehero_harmony"] = "clonehero_harmony.json"
             log(f"  harmony  {', '.join(sorted(data['harmony']))}")
 
-        stems, duration = _gather_audio(folder, tmp, ffmpeg, log)
+        stems, duration = _gather_audio(
+            folder, tmp, ffmpeg, log,
+            rhythm_is_bass=bool(("bass" in data["parts"] or data.get("pro", {}).get("pro_bass"))
+                                and "rhythm" not in data["parts"]))
         if "song_length" in ini and ini["song_length"].isdigit():
             duration = int(ini["song_length"]) / 1000.0
         if not duration:
