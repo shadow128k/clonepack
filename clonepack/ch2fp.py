@@ -258,7 +258,21 @@ def _gather_audio(folder, build, ffmpeg, log, rhythm_is_bass=False):
     full = files.pop("song", None)
     if not full and len(files) == 1:       # a lone audio file is the whole song's mix
         full = files.popitem()[1]
-    if full:
+    if full and files and ffmpeg:
+        # Clone Hero plays song.ogg together with the other tracks, so song.ogg alone is
+        # only the backing. The "full" mix is all of them added together.
+        srcs = [full] + list(files.values())
+        cmd = [ffmpeg, "-y", "-v", "error"]
+        for sp in srcs:
+            cmd += ["-i", sp]
+        cmd += ["-filter_complex", f"amix=inputs={len(srcs)}:normalize=0:duration=longest",
+                "-c:a", "libvorbis", "-q:a", "5", os.path.join(build, "stems", "full.ogg")]
+        subprocess.run(cmd, check=True)
+        stems.append({"id": "full", "file": "stems/full.ogg", "default": True})
+        _to_ogg(full, os.path.join(build, "stems", "backing.ogg"), ffmpeg)
+        stems.append({"id": "backing", "file": "stems/backing.ogg", "default": False})
+        duration = _duration(full, ffmpeg)
+    elif full:
         _to_ogg(full, os.path.join(build, "stems", "full.ogg"), ffmpeg)
         stems.append({"id": "full", "file": "stems/full.ogg", "default": True})
         duration = _duration(full, ffmpeg)
