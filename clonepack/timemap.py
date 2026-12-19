@@ -13,7 +13,8 @@ class TimeMap:
         s = sorted({tick: (n, d) for tick, n, d in time_sigs}.items())
         if not s or s[0][0] != 0:
             s.insert(0, (0, (4, 4)))
-        self.sigs = [(tick, n, d) for tick, (n, d) in s]
+        # a zero or nonsense time signature in a file is treated as 4/4
+        self.sigs = [(tick, n if n > 0 else 4, d if 0 < d <= 64 else 4) for tick, (n, d) in s]
         self._ticks = [tick for tick, _ in t]
         self._secs = []
         sec = 0.0
@@ -32,7 +33,7 @@ class TimeMap:
         times, downs = [], []
         for i, (stick, num, den) in enumerate(self.sigs):
             end = self.sigs[i + 1][0] if i + 1 < len(self.sigs) else last_tick + 1
-            step = self.resolution * 4 // den
+            step = max(1, self.resolution * 4 // den)
             k, tick = 0, stick
             while tick < end:
                 times.append(self.seconds(tick))

@@ -32,21 +32,24 @@ def _tracks(b):
         if cid != b"MTrk":
             continue
         tick, p, status, evs = 0, 0, 0, []
-        while p < len(body):
-            d, p = _vlq(body, p); tick += d
-            if body[p] & 0x80:
-                status = body[p]; p += 1
-            if status == 0xFF:
-                typ = body[p]; ln2, p = _vlq(body, p + 1)
-                evs.append((tick, "meta", typ, body[p:p + ln2], 0)); p += ln2
-            elif status in (0xF0, 0xF7):
-                ln2, p = _vlq(body, p); p += ln2
-            else:
-                n = 1 if status >> 4 in (0xC, 0xD) else 2
-                if status >> 4 in (8, 9):
-                    on = (status >> 4 == 9 and body[p + 1] > 0)
-                    evs.append((tick, "on" if on else "off", body[p], body[p + 1], status & 15))
-                p += n
+        try:
+            while p < len(body):
+                d, p = _vlq(body, p); tick += d
+                if body[p] & 0x80:
+                    status = body[p]; p += 1
+                if status == 0xFF:
+                    typ = body[p]; ln2, p = _vlq(body, p + 1)
+                    evs.append((tick, "meta", typ, body[p:p + ln2], 0)); p += ln2
+                elif status in (0xF0, 0xF7):
+                    ln2, p = _vlq(body, p); p += ln2
+                else:
+                    n = 1 if status >> 4 in (0xC, 0xD) else 2
+                    if status >> 4 in (8, 9):
+                        on = (status >> 4 == 9 and body[p + 1] > 0)
+                        evs.append((tick, "on" if on else "off", body[p], body[p + 1], status & 15))
+                    p += n
+        except IndexError:
+            pass                      # a cut-off track: keep what was read
         out.append(evs)
     return div, out
 
