@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import zipfile
 
 import yaml
@@ -569,13 +570,20 @@ def convert(folder, out_path, ffmpeg=None, log=print, include_five_fret=False,
         with open(os.path.join(tmp, "manifest.yaml"), "w", encoding="utf-8") as fh:
             yaml.safe_dump(manifest, fh, sort_keys=False, allow_unicode=True)
 
-        if os.path.exists(out_path):
-            os.remove(out_path)
-        with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        part = out_path + ".part"
+        with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as zf:
             for root, _, files in os.walk(tmp):
                 for f in sorted(files):
                     p = os.path.join(root, f)
                     zf.write(p, os.path.relpath(p, tmp).replace(os.sep, "/"))
+        for attempt in range(8):       # virus scanners/indexers can hold a new file briefly
+            try:
+                os.replace(part, out_path)
+                break
+            except PermissionError:
+                if attempt == 7:
+                    raise
+                time.sleep(0.5)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return out_path
