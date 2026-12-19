@@ -98,7 +98,48 @@ def _dedupe(hits):
     return out
 
 
-def _arrangement(name, tuning, by_diff, make_notes, beats, anchors_fn=None):
+def _chordify(notes, templates, tmpl_ids):
+    """Split flat notes into single notes + chords (2+ notes at the same time), with
+    chord templates, hand shapes and fret-window anchors, the layout string instruments use."""
+    groups = {}
+    for n in notes:
+        groups.setdefault(round(n["t"], 3), []).append(n)
+    singles, chords, shapes = [], [], []
+    times = sorted(groups)
+    for i, t in enumerate(times):
+        g = groups[t]
+        if len(g) == 1:
+            singles.append(g[0])
+            continue
+        g = sorted(g, key=lambda n: n["s"])
+        frets = [-1] * 6
+        for n in g:
+            if 0 <= n["s"] < 6:
+                frets[n["s"]] = n["f"]
+        key = tuple(frets)
+        if key not in tmpl_ids:
+            tmpl_ids[key] = len(templates)
+            templates.append({"name": "", "fingers": [-1] * 6, "frets": list(key), "arp": False})
+        chords.append({"t": g[0]["t"], "id": tmpl_ids[key],
+                       "notes": [{k: v for k, v in n.items() if k != "t"} for n in g]})
+        longest = max(n.get("sus", 0) for n in g)
+        nxt = times[i + 1] if i + 1 < len(times) else t + 1
+        end = t + max(longest, min(0.25, max(0.05, nxt - t - 0.03)))
+        shapes.append({"chord_id": tmpl_ids[key], "start_time": g[0]["t"],
+                       "end_time": _r(min(end, max(nxt - 0.01, t + 0.05)) if longest == 0 else end),
+                       "arp": False})
+    anchors, lo = [], None
+    for t in times:
+        fr = [n["f"] for n in groups[t] if n["f"] > 0]
+        if not fr:
+            continue
+        if lo is None or min(fr) < lo or max(fr) > lo + 3:
+            lo = max(1, min(fr))
+            anchors.append({"time": groups[t][0]["t"], "fret": lo, "width": 4})
+    return singles, chords, shapes, anchors
+
+
+def _arrangement(name, tuning, by_diff, make_notes, beats, anchors_fn=None, chordify=False):
     """by_diff: {difficulty 0-3: source events}. Top level = hardest difficulty."""
     diffs = sorted(by_diff)
     top = by_diff[diffs[-1]]
@@ -116,6 +157,12 @@ def _arrangement(name, tuning, by_diff, make_notes, beats, anchors_fn=None):
                            "handshapes": []})
         arr["phrases"] = [{"start_time": 0.0, "end_time": _r(last + 0.5),
                            "max_difficulty": 100, "levels": levels}]
+    if chordify:
+        templates, tmpl_ids = [], {}
+        for part in [arr] + [l for ph in (arr["phrases"] or []) for l in ph["levels"]]:
+            part["notes"], part["chords"], part["handshapes"], part["anchors"] = \
+                _chordify(part["notes"], templates, tmpl_ids)
+        arr["templates"] = templates
     return arr
 
 
@@ -326,13 +373,15 @@ def convert(folder, out_path, ffmpeg=None, log=print, include_five_fret=False,
             log("  five-fret guitar/bass left out (switch on to include)")
         for kind, display in (("lead", "Lead"), ("rhythm", "Rhythm"), ("bass", "Bass")):
             if include_five_fret and kind in data["parts"]:
-                arr = _arrangement(display, [0] * 6, data["parts"][kind], _guitar_notes, beats)
+                arr = _arrangement(display, [0] * 6, data["parts"][kind], _guitar_notes, beats,
+                                   chordify=True)
                 add(kind, display, "guitar", arr, [0] * 6)
                 log(f"  {kind:<8} {len(arr['notes'])} notes")
         for key, display, typ in (("pro_guitar", "Guitar", "guitar"),
                                   ("pro_bass", "Bass", "bass")):
             if data.get("pro", {}).get(key):
-                arr = _arrangement(display, [0] * 6, data["pro"][key], _pro_notes, beats)
+                arr = _arrangement(display, [0] * 6, data["pro"][key], _pro_notes, beats,
+                                   chordify=True)
                 add(key, display, typ, arr, [0] * 6)
                 log(f"  {key:<10} {len(arr['notes'])} notes")
         if include_five_lane_keys and data["parts"].get("keys_five"):
@@ -427,6 +476,15 @@ def convert(folder, out_path, ffmpeg=None, log=print, include_five_fret=False,
             _to_ogg(prev, os.path.join(tmp, "preview.ogg"), ffmpeg)
             extras["preview"] = "preview.ogg"
             log("  preview   preview.ogg")
+        elif ffmpeg and any(st["id"] == "full" for st in stems):
+            ps = str(ini.get("preview_start_time", "0")).strip()
+            start = max(0.0, int(ps) / 1000.0) if ps.lstrip("-").isdigit() else 0.0
+            subprocess.run([ffmpeg, "-y", "-v", "error", "-ss", f"{start:.3f}", "-t", "28",
+                            "-i", os.path.join(tmp, "stems", "full.ogg"), "-vn",
+                            "-c:a", "libvorbis", "-q:a", "4", os.path.join(tmp, "preview.ogg")],
+                           check=True)
+            extras["preview"] = "preview.ogg"
+            log(f"  preview   cut 28 s from the mix at {start:.1f} s")
 
         cover = _find(folder, "album.png", "album.jpg", "album.jpeg")
         if cover:
