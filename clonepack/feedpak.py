@@ -18,7 +18,7 @@ _NAMES = {"kick": "Kick", "snare": "Snare", "tom_hi": "Tom 1 (hi)", "tom_mid": "
           "tom_floor": "Tom 4 (floor)", "hh_closed": "Hi-hat (closed)",
           "crash_l": "Crash (left)", "ride": "Ride"}
 _ORDER = ["kick", "snare", "tom_hi", "tom_mid", "tom_floor", "hh_closed", "crash_l", "ride"]
-# Order of simultaneous hits in the approved packages.
+# Order of simultaneous hits (kick first, then snare, hats, toms, ride, crash).
 _ORDER_KICKFIRST = ["kick", "snare", "hh_closed", "tom_hi", "tom_mid", "ride", "tom_floor", "crash_l"]
 
 _PRO = {("red", False): "snare", ("red", True): "snare",
