@@ -60,5 +60,16 @@ def test_ini():
     open(p, "w", encoding="utf-8").write("[song]\nname = A\nArtist = B\n")
     assert ini.parse(p) == {"name": "A", "artist": "B"}
 
-for f in (test_chart, test_mid, test_ini):
+
+
+def test_slide_format():
+    from clonepack.ch2fp import link_slide, unpitched_slide
+    a = {"t": 248.849, "s": 1, "f": 1}
+    b = {"t": 249.127, "s": 1, "f": 13, "sus": 0.139}
+    assert link_slide(a, b) == {"t": 248.849, "s": 1, "f": 1, "sus": 0.278, "sl": 13, "ln": True}
+    assert unpitched_slide({"t": 249.682, "s": 1, "f": 13}, 8, 0.278) == \
+        {"t": 249.682, "s": 1, "f": 13, "sus": 0.278, "slu": 8}
+
+
+for f in (test_chart, test_mid, test_ini, test_slide_format):
     f(); print("ok", f.__name__)

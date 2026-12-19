@@ -56,6 +56,25 @@ def _guitar_notes(events):
     return notes
 
 
+def link_slide(first, second):
+    """Make `first` slide into `second` the way FeedBack stores a pitched slide: the first
+    note holds until the second note starts, says which fret it slides to (sl) and is linked
+    to the next note (ln). The second note is an ordinary note at the destination fret.
+    (Nothing in Clone Hero charts has been found to trigger this yet; it is ready for when a
+    chart marks slides.)"""
+    first["sl"] = second["f"]
+    first["ln"] = True
+    first["sus"] = _r(max(0.0, second["t"] - first["t"]))
+    return first
+
+
+def unpitched_slide(note, target_fret, length):
+    """A slide that just runs off towards `target_fret` with no following note (slu)."""
+    note["slu"] = target_fret
+    note["sus"] = _r(length)
+    return note
+
+
 def _pro_notes(events):
     notes = []
     for e in events:
