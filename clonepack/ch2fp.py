@@ -514,7 +514,11 @@ def convert(folder, out_path, ffmpeg=None, log=print, include_five_fret=False,
         manifest["duration"] = round(duration, 3)
         manifest["stems"] = [{"id": s["id"], "file": s["file"],
                               "default": "on" if s["default"] else "off"} for s in stems]
-        manifest["arrangements"] = arrs
+        # FeedBack's library re-sorts arrangements by name (Lead, Combo, Rhythm, Bass, then the
+        # rest) but plays them by manifest position, so keep the manifest in that same order
+        # or the library's instrument buttons start the wrong part.
+        _prio = {"Lead": 0, "Combo": 1, "Rhythm": 2, "Bass": 3}
+        manifest["arrangements"] = sorted(arrs, key=lambda a: _prio.get(a["name"], 99))
         manifest.update(extras)
         if ini:
             manifest["x_clonehero_ini"] = {k: v for k, v in ini.items()}
