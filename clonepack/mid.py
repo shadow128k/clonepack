@@ -1,4 +1,5 @@
 """Read a Clone Hero / Rock Band style MIDI file."""
+import re
 import struct
 from .timemap import TimeMap
 from .parts import DIFFS, OPEN, guitar_events, key_events
@@ -165,6 +166,13 @@ def parse(path, five_lane=False):
         vocal_notes.sort()
         lyrics.sort(key=lambda x: x[0])
 
+    sections = []
+    for t, kind, a, b2 in named.get("EVENTS", []):
+        if kind == "meta" and a in (1, 5):
+            txt = _text(b2)
+            m = re.match(r"^\[(?:section|prc_)\s*_?(.*)\]$", txt)
+            if m and m[1].strip():
+                sections.append((tm.seconds(t), m[1].strip().replace("_", " ")))
     drums = drums_by_diff.get(3, [])
     last = max([d["tick"] for hits in drums_by_diff.values() for d in hits] +
                [e["tick"] for p in parts.values() for lst in p.values() for e in lst] + [0])
@@ -172,4 +180,4 @@ def parse(path, five_lane=False):
     return dict(song_meta={}, resolution=div, timemap=tm, beats=beats, downbeats=downs,
                 drums=drums, drums_by_diff=drums_by_diff,
                 drum_format="five" if five else "pro", parts=parts, keys=keys,
-                lyrics=lyrics, vocal_notes=vocal_notes, offset=0.0)
+                sections=sections, lyrics=lyrics, vocal_notes=vocal_notes, offset=0.0)

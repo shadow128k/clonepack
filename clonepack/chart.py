@@ -104,18 +104,20 @@ def parse(path):
     if "bass" not in parts and "rhythm" in parts:   # rhythm stands in for a missing bass
         parts["bass"] = parts.pop("rhythm")
 
-    lyrics = []
+    lyrics, sections = [], []
     for line in sec.get("Events", []):
         m = _LINE.match(line)
         if m and m[2] == "E":
             ev = m[3].strip().strip('"')
             if ev.startswith("lyric "):
                 lyrics.append((tm.seconds(int(m[1])), ev[6:]))
+            elif ev.startswith("section "):
+                sections.append((tm.seconds(int(m[1])), ev[8:].strip()))
 
     last = max([d["tick"] for d in drums] + [0])
     beats, downs = tm.beats(last)
     return dict(song_meta=meta, resolution=res, timemap=tm, beats=beats, downbeats=downs,
                 drums=drums, drums_by_diff=drums_by_diff,
                 drum_format="five" if five else "pro", parts=parts,
-                keys={}, lyrics=lyrics, vocal_notes=[],
+                keys={}, sections=sections, lyrics=lyrics, vocal_notes=[],
                 offset=float(meta.get("Offset", 0) or 0))

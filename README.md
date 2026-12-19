@@ -21,7 +21,7 @@ not contain code from any other Clone Hero converter.
 ## Known gaps
 
 - Song delay / chart offset is not applied.
-- Song sections are left empty; vocal sheet music is not written.
+- Vocal sheet music is not written.
 - Only checked on a handful of songs.
 
 ## Licence

@@ -289,7 +289,9 @@ def convert(folder, out_path, ffmpeg=None, log=print):
             log(f"  drums    {len(arr['notes'])} hits ({fmt}, {len(by)} difficulties)")
 
         with open(os.path.join(tmp, "song_timeline.json"), "w") as fh:
-            json.dump({"version": 1, "beats": beats, "sections": []}, fh, separators=(",", ":"))
+            json.dump({"version": 1, "beats": beats, "sections": [
+                {"name": n, "number": i + 1, "time": _r(t)}
+                for i, (t, n) in enumerate(data["sections"])]}, fh, separators=(",", ":"))
         extras["song_timeline"] = "song_timeline.json"
 
         lyrics = clean_lyrics(data["lyrics"])
