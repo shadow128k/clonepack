@@ -3,8 +3,9 @@
 Turns a Clone Hero song folder into a FeedPak.
 
 Reads `notes.mid` (or `notes.chart`), `song.ini`, the audio and `album.*`, and writes one
-`.feedpak` with lead, bass, rhythm and keys parts, drums (all four difficulties, plus a
+`.feedpak` with keys, drums (all four difficulties, plus a
 drum score and drum tab), lyrics with pitch, the beat map, the audio and the cover.
+Ordinary five-fret guitar/bass/rhythm notes are left out unless you pass `--five-fret`.
 Timing is kept exactly as the Clone Hero chart has it.
 
     pip install -r requirements.txt

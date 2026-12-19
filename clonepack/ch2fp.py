@@ -248,7 +248,7 @@ def _apply_delay(data, d):
     data["downbeats"] = [b[1] for b in first_beats]
 
 
-def convert(folder, out_path, ffmpeg=None, log=print):
+def convert(folder, out_path, ffmpeg=None, log=print, include_five_fret=False):
     """Convert a Clone Hero song folder to a FeedPak file at out_path."""
     ffmpeg = _ffmpeg(ffmpeg)
     mid_path = _find(folder, "notes.mid")
@@ -300,8 +300,10 @@ def convert(folder, out_path, ffmpeg=None, log=print):
             arrs.append({"id": aid, "name": display, "file": f"arrangements/{aid}.json",
                          "tuning": tuning, "capo": 0, "type": typ})
 
+        if not include_five_fret and data["parts"]:
+            log("  five-fret guitar/bass left out (switch on to include)")
         for kind, display in (("lead", "Lead"), ("rhythm", "Rhythm"), ("bass", "Bass")):
-            if kind in data["parts"]:
+            if include_five_fret and kind in data["parts"]:
                 arr = _arrangement(display, [0] * 6, data["parts"][kind], _guitar_notes, beats)
                 add(kind, display, "guitar", arr, [0] * 6)
                 log(f"  {kind:<8} {len(arr['notes'])} notes")
