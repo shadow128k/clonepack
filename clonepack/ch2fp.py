@@ -242,6 +242,9 @@ def _apply_delay(data, d):
     data["sections"] = keep([(t - d, n) for t, n in data["sections"]], lambda x: x[0])
     data["vocal_notes"] = keep([(t - d, du, m) for t, du, m in data["vocal_notes"]],
                                lambda x: x[0])
+    for inst in data["markers"].values():
+        for key, spans in inst.items():
+            inst[key] = [(max(0.0, a - d), b - d) for a, b in spans if b - d > 0]
     first_beats = [(t - d, dn) for t, dn in zip(data["beats"], data["downbeats"])]
     first_beats = [b for b in first_beats if b[0] >= -0.0005]
     data["beats"] = [b[0] for b in first_beats]
@@ -358,6 +361,16 @@ def convert(folder, out_path, ffmpeg=None, log=print, include_five_fret=False):
             arrs.append({"id": "vocals", "name": "Vocals", "type": "vocals",
                          "notation": "notation_vocals.json"})
             log(f"  notation {len(nota['measures'])} bars of vocal sheet music")
+
+        if data["markers"]:
+            out_m = {"version": 1, "note": "Clone Hero markers, in seconds",
+                     "instruments": {inst: {k: [{"start": _r(a), "end": _r(b)} for a, b in v]
+                                            for k, v in kinds.items() if v}
+                                     for inst, kinds in data["markers"].items()}}
+            with open(os.path.join(tmp, "clonehero_markers.json"), "w") as fh:
+                json.dump(out_m, fh, separators=(",", ":"))
+            extras["x_clonehero_markers"] = "clonehero_markers.json"
+            log("  markers  star power / solo / fills saved")
 
         stems, duration = _gather_audio(folder, tmp, ffmpeg, log)
         if "song_length" in ini and ini["song_length"].isdigit():

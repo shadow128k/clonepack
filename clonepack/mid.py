@@ -111,6 +111,30 @@ def _guitar_track(evs, res, tm):
     return out
 
 
+_MARKER_TRACKS = {"PART DRUMS": "drums", "PART GUITAR": "lead", "T1 GEMS": "lead",
+                  "PART BASS": "bass", "PART RHYTHM": "rhythm", "PART KEYS": "keys",
+                  "PART REAL_KEYS_X": "keys", "PART VOCALS": "vocals", "VOCALS": "vocals"}
+
+
+def _markers(named, tm):
+    """Star power (note 116), solo (103) and drum fill (120) spans, in seconds."""
+    out = {}
+    for tname, inst in _MARKER_TRACKS.items():
+        if tname not in named:
+            continue
+        sp = _spans(named[tname])
+        m = out.setdefault(inst, {"star_power": [], "solos": [], "fills": []})
+        for key, note in (("star_power", 116), ("solos", 103), ("fills", 120)):
+            if key == "fills" and inst != "drums":
+                continue
+            for a, b in sp.get(note, []):
+                if b < 10 ** 11:
+                    item = (tm.seconds(a), tm.seconds(b))
+                    if item not in m[key]:
+                        m[key].append(item)
+    return {k: v for k, v in out.items() if any(v.values())}
+
+
 def parse(path, five_lane=False):
     div, tracks = _tracks(open(path, "rb").read())
     tempos, sigs, named = [], [], {}
@@ -194,4 +218,5 @@ def parse(path, five_lane=False):
     return dict(song_meta={}, resolution=div, timemap=tm, beats=beats, downbeats=downs,
                 drums=drums, drums_by_diff=drums_by_diff,
                 drum_format="five" if five else "pro", parts=parts, keys=keys,
-                sections=sections, lyrics=lyrics, vocal_notes=vocal_notes, offset=0.0)
+                sections=sections, lyrics=lyrics, vocal_notes=vocal_notes, offset=0.0,
+                markers=_markers(named, tm))

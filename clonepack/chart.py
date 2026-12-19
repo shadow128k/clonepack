@@ -104,6 +104,24 @@ def parse(path):
     if "bass" not in parts and "rhythm" in parts:   # rhythm stands in for a missing bass
         parts["bass"] = parts.pop("rhythm")
 
+    markers = {}
+    kinds = {"Single": "lead", "DoubleBass": "bass", "DoubleRhythm": "rhythm",
+             "Drums": "drums", "Keyboard": "keys"}
+    for dname in ("Expert", "Hard", "Medium", "Easy"):        # hardest chart that has any
+        for suffix, inst in kinds.items():
+            lines = sec.get(dname + suffix)
+            if not lines or inst in markers:
+                continue
+            m = markers.setdefault(inst, {"star_power": [], "solos": [], "fills": []})
+            for line in lines:
+                mm = _LINE.match(line)
+                if mm and mm[2] == "S" and len(mm[3].split()) >= 2:
+                    kind, ln = (int(x) for x in mm[3].split()[:2])
+                    a, b = int(mm[1]), int(mm[1]) + ln
+                    key = "star_power" if kind == 2 else "fills" if kind == 64 else None
+                    if key and (key != "fills" or inst == "drums"):
+                        m[key].append((tm.seconds(a), tm.seconds(b)))
+    solo_start = None
     lyrics, sections = [], []
     for line in sec.get("Events", []):
         m = _LINE.match(line)
@@ -111,6 +129,12 @@ def parse(path):
             ev = m[3].strip().strip('"')
             if ev.startswith("lyric "):
                 lyrics.append((tm.seconds(int(m[1])), ev[6:]))
+            elif ev == "solo":
+                solo_start = tm.seconds(int(m[1]))
+            elif ev == "soloend" and solo_start is not None:
+                markers.setdefault("lead", {"star_power": [], "solos": [], "fills": []})
+                markers["lead"]["solos"].append((solo_start, tm.seconds(int(m[1]))))
+                solo_start = None
             elif ev == "phrase_end":
                 lyrics.append((tm.seconds(int(m[1])) - 1e-4, ""))
             elif ev.startswith("section "):
@@ -123,4 +147,5 @@ def parse(path):
                 drums=drums, drums_by_diff=drums_by_diff,
                 drum_format="five" if five else "pro", parts=parts,
                 keys={}, sections=sections, lyrics=lyrics, vocal_notes=[],
-                offset=float(meta.get("Offset", 0) or 0))
+                offset=float(meta.get("Offset", 0) or 0),
+                markers={k: v for k, v in markers.items() if any(v.values())})
