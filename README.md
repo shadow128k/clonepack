@@ -59,6 +59,8 @@ not contain code from any other Clone Hero converter.
 - **Bends** are marked, but Rock Band does not say how far, so each is set to a whole step.
 - Song `delay` is applied by shifting every note earlier by the delay; the direction has not
   been confirmed on a song that has both a delay and notes.
+- The `.chart` file's own `Offset` line is ignored (only the `song.ini` delay is used); this is a
+  guess and unconfirmed on a song with notes.
 - Tested on a limited set of songs.
 
 ## Tests

@@ -330,8 +330,7 @@ def _gather_audio(folder, build, ffmpeg, log, rhythm_is_bass=False):
 def _apply_delay(data, d):
     """Shift everything by -d seconds so it lines up with the audio's own start.
 
-    d > 0 means the audio starts d seconds after the chart's time zero (the song.ini
-    'delay' plus the chart's Offset). Anything that would land before the audio is dropped.
+    d > 0 means the audio starts d seconds after the chart's time zero (the song.ini 'delay'). Anything that would land before the audio is dropped.
     """
     def keep(items, get):
         return [i for i in items if get(i) >= -0.0005]
@@ -396,7 +395,7 @@ def convert(folder, out_path, ffmpeg=None, log=print, include_five_fret=False,
         delay = float(ini.get("delay", 0) or 0) / 1000.0
     except ValueError:
         delay = 0.0
-    delay += data.get("offset", 0.0) or 0.0
+    # The chart file's own "Offset" line is deliberately ignored (see README).
     if delay:
         log(f"  delay    {delay:+.3f} s applied")
         _apply_delay(data, delay)
