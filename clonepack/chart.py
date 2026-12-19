@@ -114,8 +114,9 @@ def parse(path):
             elif ev.startswith("section "):
                 sections.append((tm.seconds(int(m[1])), ev[8:].strip()))
 
-    last = max([d["tick"] for d in drums] + [0])
-    beats, downs = tm.beats(last)
+    last = max([d["tick"] for hits in drums_by_diff.values() for d in hits] +
+               [e["tick"] for p in parts.values() for lst in p.values() for e in lst] + [0])
+    beats, downs = tm.beats(last + 16 * res)    # run four bars past the last note
     return dict(song_meta=meta, resolution=res, timemap=tm, beats=beats, downbeats=downs,
                 drums=drums, drums_by_diff=drums_by_diff,
                 drum_format="five" if five else "pro", parts=parts,

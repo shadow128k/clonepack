@@ -175,8 +175,9 @@ def parse(path, five_lane=False):
                 sections.append((tm.seconds(t), m[1].strip().replace("_", " ")))
     drums = drums_by_diff.get(3, [])
     last = max([d["tick"] for hits in drums_by_diff.values() for d in hits] +
-               [e["tick"] for p in parts.values() for lst in p.values() for e in lst] + [0])
-    beats, downs = tm.beats(last)
+               [e["tick"] for p in parts.values() for lst in p.values() for e in lst] +
+               [e["tick"] for lst in keys.values() for e in lst] + [0])
+    beats, downs = tm.beats(last + 16 * div)    # run four bars past the last note
     return dict(song_meta={}, resolution=div, timemap=tm, beats=beats, downbeats=downs,
                 drums=drums, drums_by_diff=drums_by_diff,
                 drum_format="five" if five else "pro", parts=parts, keys=keys,

@@ -213,6 +213,38 @@ def _gather_audio(folder, build, ffmpeg, log):
 
 
 # ----------------------------------------------------------------------- main
+def _apply_delay(data, d):
+    """Shift everything by -d seconds so it lines up with the audio's own start.
+
+    d > 0 means the audio starts d seconds after the chart's time zero (the song.ini
+    'delay' plus the chart's Offset). Anything that would land before the audio is dropped.
+    """
+    def keep(items, get):
+        return [i for i in items if get(i) >= -0.0005]
+    for coll in ("drums_by_diff",):
+        for diff, hits in data[coll].items():
+            for h in hits:
+                h["time"] -= d
+            data[coll][diff] = keep(hits, lambda h: h["time"])
+    for lanes in data["parts"].values():
+        for diff, evs in lanes.items():
+            for e in evs:
+                e["time"] -= d
+            lanes[diff] = keep(evs, lambda e: e["time"])
+    for diff, evs in data["keys"].items():
+        for e in evs:
+            e["time"] -= d
+        data["keys"][diff] = keep(evs, lambda e: e["time"])
+    data["lyrics"] = keep([(t - d, w) for t, w in data["lyrics"]], lambda x: x[0])
+    data["sections"] = keep([(t - d, n) for t, n in data["sections"]], lambda x: x[0])
+    data["vocal_notes"] = keep([(t - d, du, m) for t, du, m in data["vocal_notes"]],
+                               lambda x: x[0])
+    first_beats = [(t - d, dn) for t, dn in zip(data["beats"], data["downbeats"])]
+    first_beats = [b for b in first_beats if b[0] >= -0.0005]
+    data["beats"] = [b[0] for b in first_beats]
+    data["downbeats"] = [b[1] for b in first_beats]
+
+
 def convert(folder, out_path, ffmpeg=None, log=print):
     """Convert a Clone Hero song folder to a FeedPak file at out_path."""
     ffmpeg = _ffmpeg(ffmpeg)
@@ -235,6 +267,14 @@ def convert(folder, out_path, ffmpeg=None, log=print):
             raise FileNotFoundError("No notes.mid or notes.chart in the folder.")
         data = chart_reader.parse(chart_path)
     meta = data["song_meta"]
+    try:
+        delay = float(ini.get("delay", 0) or 0) / 1000.0
+    except ValueError:
+        delay = 0.0
+    delay += data.get("offset", 0.0) or 0.0
+    if delay:
+        log(f"  delay    {delay:+.3f} s applied")
+        _apply_delay(data, delay)
     title = ini.get("name") or ini.get("title") or meta.get("Name") or os.path.basename(folder)
     artist = ini.get("artist") or meta.get("Artist") or "Unknown"
 
@@ -267,7 +307,7 @@ def convert(folder, out_path, ffmpeg=None, log=print):
             arr = _arrangement("Keys", tun, data["keys"], _key_notes, beats)
             add("keys", "Keys", "piano", arr, tun)
             log(f"  keys     {len(arr['notes'])} notes")
-        if data["drums_by_diff"]:
+        if data["drums_by_diff"] and any(data["drums_by_diff"].values()):
             fmt = data["drum_format"]
             by = {}
             for d, hits in data["drums_by_diff"].items():
