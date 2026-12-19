@@ -328,41 +328,40 @@ def _gather_audio(folder, build, ffmpeg, log, rhythm_is_bass=False):
 
 # ----------------------------------------------------------------------- main
 def _apply_delay(data, d):
-    """Shift everything by -d seconds so it lines up with the audio's own start.
-
-    d > 0 means the audio starts d seconds after the chart's time zero (the song.ini 'delay'). Anything that would land before the audio is dropped.
+    """Shift everything by +d seconds (d is the song.ini 'delay', which can be negative).
+    Checked against the real drum audio of a song with a -2.3 s delay. Anything that would land before the audio is dropped.
     """
     def keep(items, get):
         return [i for i in items if get(i) >= -0.0005]
     for coll in ("drums_by_diff",):
         for diff, hits in data[coll].items():
             for h in hits:
-                h["time"] -= d
+                h["time"] += d
             data[coll][diff] = keep(hits, lambda h: h["time"])
     for lanes in data["parts"].values():
         for diff, evs in lanes.items():
             for e in evs:
-                e["time"] -= d
+                e["time"] += d
             lanes[diff] = keep(evs, lambda e: e["time"])
     for lanes in data.get("pro", {}).values():
         for diff, evs in lanes.items():
             for e in evs:
-                e["time"] -= d
+                e["time"] += d
             lanes[diff] = keep(evs, lambda e: e["time"])
     for name, hn in data.get("harmony", {}).items():
-        data["harmony"][name] = keep([(t - d, du, m) for t, du, m in hn], lambda x: x[0])
+        data["harmony"][name] = keep([(t + d, du, m) for t, du, m in hn], lambda x: x[0])
     for diff, evs in data["keys"].items():
         for e in evs:
-            e["time"] -= d
+            e["time"] += d
         data["keys"][diff] = keep(evs, lambda e: e["time"])
-    data["lyrics"] = keep([(t - d, w) for t, w in data["lyrics"]], lambda x: x[0])
-    data["sections"] = keep([(t - d, strip_tags(n)) for t, n in data["sections"]], lambda x: x[0])
-    data["vocal_notes"] = keep([(t - d, du, m) for t, du, m in data["vocal_notes"]],
+    data["lyrics"] = keep([(t + d, w) for t, w in data["lyrics"]], lambda x: x[0])
+    data["sections"] = keep([(t + d, strip_tags(n)) for t, n in data["sections"]], lambda x: x[0])
+    data["vocal_notes"] = keep([(t + d, du, m) for t, du, m in data["vocal_notes"]],
                                lambda x: x[0])
     for inst in data["markers"].values():
         for key, spans in inst.items():
-            inst[key] = [(max(0.0, a - d), b - d) for a, b in spans if b - d > 0]
-    first_beats = [(t - d, dn) for t, dn in zip(data["beats"], data["downbeats"])]
+            inst[key] = [(max(0.0, a + d), b + d) for a, b in spans if b + d > 0]
+    first_beats = [(t + d, dn) for t, dn in zip(data["beats"], data["downbeats"])]
     first_beats = [b for b in first_beats if b[0] >= -0.0005]
     data["beats"] = [b[0] for b in first_beats]
     data["downbeats"] = [b[1] for b in first_beats]

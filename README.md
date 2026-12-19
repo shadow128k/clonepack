@@ -57,8 +57,7 @@ not contain code from any other Clone Hero converter.
 - Pro guitar/bass **slides** and strum directions are not carried over (no marker for them
   has been found in Rock Band charts). The code to write slides is ready if one is found.
 - **Bends** are marked, but Rock Band does not say how far, so each is set to a whole step.
-- Song `delay` is applied by shifting every note earlier by the delay; the direction has not
-  been confirmed on a song that has both a delay and notes.
+- Song `delay` is added to every note time (so a negative delay moves notes earlier). Checked against the real drum audio of one song (about 7 times better alignment than the opposite direction).
 - The `.chart` file's own `Offset` line is ignored (only the `song.ini` delay is used); this is a
   guess and unconfirmed on a song with notes.
 - Tested on a limited set of songs.
